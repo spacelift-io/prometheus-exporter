@@ -263,7 +263,14 @@ var serveCommand *cli.Command = &cli.Command{
 		// Create a new registry.
 		reg := prometheus.NewRegistry()
 
-		exporter, err := newExporter(ctx, httpClient, session, scrapeTimeout, collectors, cmd.Bool(flagPartialScrapes.Name))
+		partialScrapes := cmd.Bool(flagPartialScrapes.Name)
+		if optIn := enabledOptIn(selection); len(optIn) > 0 && !partialScrapes {
+			logger.Warnw("Opt-in collectors are enabled without --partial-scrapes: a failure or timeout in one of them fails the whole scrape, "+
+				"default metrics included. Consider enabling --partial-scrapes",
+				"collectors", strings.Join(optIn, ", "))
+		}
+
+		exporter, err := newExporter(ctx, httpClient, session, scrapeTimeout, collectors, partialScrapes)
 		if err != nil {
 			return cli.Exit(fmt.Sprintf("could not create Spacelift collector: %v", err), ExitCodeStartupError)
 		}

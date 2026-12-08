@@ -175,6 +175,8 @@ OPTIONS:
    --collector.usage.cache-ttl duration             Serve the usage collector's last result for this long instead of querying the API on every scrape. A failure is retried after at most 30s, or this duration if shorter, and a request cut short by --scrape-timeout is not kept. 0 queries on every scrape (default: 0s) [$SPACELIFT_PROMEX_COLLECTOR_USAGE_CACHE_TTL]
    --[no-]collector.aggregates       Enable the aggregates collector (default: true) [$SPACELIFT_PROMEX_COLLECTOR_AGGREGATES]
    --collector.aggregates.cache-ttl duration        Serve the aggregates collector's last result for this long instead of querying the API on every scrape. A failure is retried after at most 30s, or this duration if shorter, and a request cut short by --scrape-timeout is not kept. 0 queries on every scrape (default: 0s) [$SPACELIFT_PROMEX_COLLECTOR_AGGREGATES_CACHE_TTL]
+   --[no-]collector.workerstatus     Enable the workerstatus collector (default: false) [$SPACELIFT_PROMEX_COLLECTOR_WORKERSTATUS]
+   --collector.workerstatus.cache-ttl duration      Serve the workerstatus collector's last result for this long instead of querying the API on every scrape. A failure is retried after at most 30s, or this duration if shorter, and a request cut short by --scrape-timeout is not kept. 0 queries on every scrape (default: 0s) [$SPACELIFT_PROMEX_COLLECTOR_WORKERSTATUS_CACHE_TTL]
 ```
 
 ## Version
@@ -188,10 +190,11 @@ spacelift-promex version 0.0.1
 
 ## Scrape failures
 
-Each scrape issues one GraphQL request per enabled collector (`publicworkerpool`, `workerpools`,
-`usage`, `aggregates`), concurrently, within one `--scrape-timeout` deadline. Disable a collector with
-`--no-collector.<name>` or `SPACELIFT_PROMEX_COLLECTOR_<NAME>=false`; a disabled collector issues
-no request and emits no series.
+Each scrape issues one GraphQL request per enabled collector, concurrently, within one
+`--scrape-timeout` deadline. `publicworkerpool`, `workerpools`, `usage` and `aggregates` are on by
+default; the [opt-in collectors](#opt-in-collectors) are off. Enable or disable a collector with
+`--[no-]collector.<name>` or `SPACELIFT_PROMEX_COLLECTOR_<NAME>=true|false`; a disabled collector
+issues no request and emits no series.
 
 By default, an error from any collector fails the whole scrape: `/metrics` returns HTTP 500 and
 Prometheus records the target as down, so existing `up == 0` alerts keep working. The response body
@@ -234,6 +237,7 @@ What each collector serves:
 | `publicworkerpool` | Pending runs, busy workers and parallelism on the public worker pool                          |
 | `usage`            | Billing-period start, end and usage counters                                                  |
 | `aggregates`       | Account-wide stack counts by state, resource drift, average stack size and run-duration stats |
+| `workerstatus`     | Opt-in: per-pool worker counts by status, listing every worker again                          |
 
 Worker pool and stack-state series change as runs are queued, start and finish. How stale each
 collector can be depends on what you alert or scale on: scrape it as often as its most
@@ -297,6 +301,45 @@ The following metrics are provided by the exporter:
 | `spacelift_scrape_collector_cache_age_seconds`             | `collector`                          | The age of the data a cached collector served on the last scrape; only for collectors with a cache TTL, and only when it served data |
 | `spacelift_scrape_duration_seconds`                        |                                      | The duration in seconds of the request to the Spacelift API for metrics (the whole scrape; collectors query concurrently) |
 | `spacelift_build_info`                                     |                                      | Contains build information about the exporter (version, commit, etc)                           |
+
+## Opt-in collectors
+
+These collectors are off by default, so adding one to the exporter changes neither the documents
+nor the series of the default scrape. Each one adds requests to every scrape, as the table below
+lists. Enable them one at a time and watch
+`spacelift_scrape_collector_duration_seconds{collector="<name>"}` and the series count.
+
+| Collector      | Flag                       | Cost per scrape                                                                                                        |
+| -------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `workerstatus` | `--collector.workerstatus` | A second `workerPools` request that lists every worker of every pool, as `workerpools` does; 4 series per private pool |
+
+Run opt-in collectors with `--partial-scrapes`. Every collector shares one `--scrape-timeout`
+deadline, and in the default strict mode one collector that fails or runs out of time fails the
+whole scrape, taking the default metrics down with it. With partial scrapes it costs only its own
+series, and `spacelift_scrape_collector_success{collector="<name>"}` says so. The exporter logs a
+warning at startup when an opt-in collector is enabled without `--partial-scrapes`.
+
+| Metric                                    | Collector      | Labels                                         | Description                                                                                               |
+| ----------------------------------------- | -------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `spacelift_worker_pool_workers_by_status` | `workerstatus` | `worker_pool_id`, `worker_pool_name`, `status` | Workers by status: `idle`, `busy`, `drained_idle` (drained and idle) or `drained_busy` (drained and busy) |
+
+`spacelift_worker_pool_workers_by_status` breaks the default pool series down by status. Both
+drained statuses carry the `drained_` prefix because `spacelift_worker_pool_workers_drained`
+counts every drained worker, idle or busy. `drained_idle` plus `drained_busy` normally equals
+`spacelift_worker_pool_workers_drained`, and the four statuses normally sum to
+`spacelift_worker_pool_workers`. The two collectors send separate requests, so a worker that
+registers or changes state between them can make these differ for a scrape. `busy` plus
+`drained_busy` equals `spacelift_worker_pool_workers_busy` when the API's `busyWorkers` count
+matches the workers' `busy` flags: that series comes from the pool's `busyWorkers` field and not
+from the worker list.
+
+The collector does not declare `Worker.busy` as version gated, so a backend whose schema lacks it
+reports the collector as failed rather than unsupported.
+
+```promql
+# Pools with drained workers that are still finishing a run
+spacelift_worker_pool_workers_by_status{status="drained_busy"} > 0
+```
 
 ## Collector cache TTL
 
