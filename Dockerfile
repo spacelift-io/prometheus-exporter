@@ -1,4 +1,4 @@
-FROM alpine:3.24
+FROM alpine:3.25
 EXPOSE 9953
 
 ARG TARGETARCH
