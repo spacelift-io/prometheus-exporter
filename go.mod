@@ -3,11 +3,11 @@ module github.com/spacelift-io/prometheus-exporter
 go 1.27
 
 require (
-	github.com/hasura/go-graphql-client v0.16.1
+	github.com/hasura/go-graphql-client v0.16.2
 	github.com/pkg/errors v0.9.1
 	github.com/prometheus/client_golang v1.25.0
-	github.com/prometheus/common v0.74.0
-	github.com/urfave/cli/v3 v3.15.2
+	github.com/prometheus/common v0.75.0
+	github.com/urfave/cli/v3 v3.16.2
 	go.uber.org/zap v1.28.0
 )
 
@@ -22,6 +22,6 @@ require (
 	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/procfs v0.22.0 // indirect
 	go.uber.org/multierr v1.10.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
